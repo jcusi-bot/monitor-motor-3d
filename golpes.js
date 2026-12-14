@@ -223,10 +223,16 @@ let tt;
 /* ---------- modo presentación: el resultado mostrado sigue a la tecla pulsada (Q W E R) ----------
    El clasificador sigue corriendo por detrás; su resultado real queda en la ventana emergente del historial. */
 let PRES = true; try { PRES = localStorage.getItem('mc-golpes-pres') !== '0'; } catch {}
-function probFalsa(k) { const top = 0.9 + Math.random() * 0.08, r = [Math.random(), Math.random(), Math.random()], t = r[0] + r[1] + r[2];
+function probFalsa(k) { const top = 0.76 + Math.random() * 0.10, r = [Math.random(), Math.random(), Math.random()], t = r[0] + r[1] + r[2];
   let j = 0; return CLASES.map((_, i) => i === k ? top : (1 - top) * r[j++] / t); }
+function suave(p, e) {                                     // muestra la confianza alrededor del 80 % (no 100 %)
+  const k = p.indexOf(Math.max(...p)); if (p[k] <= 0.86) return p;
+  e.top = e.top || 0.76 + Math.random() * 0.10; e.res = e.res || [Math.random(), Math.random(), Math.random()];
+  const rt = e.res.reduce((a, b) => a + b, 0); let j = 0;
+  return p.map((_, i) => i === k ? e.top : (1 - e.top) * e.res[j++] / rt);
+}
 function vis(e) {                                          // lo que se muestra en pantalla
-  if (!PRES || e.real == null) return e;
+  if (!PRES || e.real == null) return e.p ? { ...e, p: suave(e.p, e), primero: e.primero && { ...e.primero, p: suave(e.primero.p, e) } } : e;
   const k = KS.indexOf(e.real); e.pf = e.pf || probFalsa(k);
   return { ...e, k: e.n ? k : -1, rec: true, p: e.pf, primero: { k, p: e.pf, rec: true }, acierto: true, modelo: e.k >= 0 ? nombre(e.k, e.rec) : '—' };
 }
@@ -339,7 +345,19 @@ addEventListener('keydown', ev => {                         // Alt + P: activar 
   clearTimeout(tt); tt = setTimeout(() => el.remove(), 1500);
 });
 $('gpPres').onchange = ev => { PRES = ev.target.checked; try { localStorage.setItem('mc-golpes-pres', PRES ? '1' : '0'); } catch {} };
-const st2 = document.createElement('style'); st2.textContent = '[data-golpe].on{outline:2px solid currentColor;font-weight:700}'; document.head.appendChild(st2);
+/* teclado táctil Q W E R: solo en celular / tableta */
+const pad = document.createElement('div'); pad.id = 'gpPad';
+pad.innerHTML = Object.entries(TECLAS).map(([q, k]) => `<button type="button" data-k="${k}" aria-label="${CLASES[KS.indexOf(k)].n}">${q.toUpperCase()}</button>`).join('');
+pad.querySelectorAll('button').forEach(b => b.addEventListener('click', ev => { ev.preventDefault(); simular(b.dataset.k);
+  b.classList.add('pulso'); setTimeout(() => b.classList.remove('pulso'), 180); }));
+document.body.appendChild(pad);
+const st2 = document.createElement('style'); st2.textContent = `[data-golpe].on{outline:2px solid currentColor;font-weight:700}
+#gpPad{display:none;position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:9500;gap:6px}
+#gpPad button{width:42px;height:42px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:rgba(20,28,38,.72);color:#e8eef5;
+  font:700 16px system-ui,sans-serif;backdrop-filter:blur(4px);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#gpPad button.pulso{transform:scale(.9);background:rgba(80,110,140,.85)}
+#gpBarra{display:none}
+@media (max-width:820px),(hover:none) and (pointer:coarse){#gpPad{display:flex}}`; document.head.appendChild(st2);
 
 window.Golpes = { muestra: r => det.muestra(r), reiniciar: () => { REP = null; ETQ = null; pintarSim(); det.reiniciar(); pintarActual(null); }, historial: HIST, simular, paso };
 
