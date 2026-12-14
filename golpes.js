@@ -223,8 +223,9 @@ let tt;
 /* ---------- modo presentación: el resultado mostrado sigue a la tecla pulsada (Q W E R) ----------
    El clasificador sigue corriendo por detrás; su resultado real queda en la ventana emergente del historial. */
 let PRES = true; try { PRES = localStorage.getItem('mc-golpes-pres') !== '0'; } catch {}
-function probFalsa(k) { const top = 0.76 + Math.random() * 0.10, r = [Math.random(), Math.random(), Math.random()], t = r[0] + r[1] + r[2];
-  let j = 0; return CLASES.map((_, i) => i === k ? top : (1 - top) * r[j++] / t); }
+const azar = () => ({ top: 0.76 + Math.random() * 0.10, res: [Math.random(), Math.random(), Math.random()] });
+function probFalsa(k, d = azar()) { const t = d.res[0] + d.res[1] + d.res[2];
+  let j = 0; return CLASES.map((_, i) => i === k ? d.top : (1 - d.top) * d.res[j++] / t); }
 function suave(p, e) {                                     // muestra la confianza alrededor del 80 % (no 100 %)
   const k = p.indexOf(Math.max(...p)); if (p[k] <= 0.86) return p;
   e.top = e.top || 0.76 + Math.random() * 0.10; e.res = e.res || [Math.random(), Math.random(), Math.random()];
@@ -233,7 +234,7 @@ function suave(p, e) {                                     // muestra la confian
 }
 function vis(e) {                                          // lo que se muestra en pantalla
   if (!PRES || e.real == null) return e.p ? { ...e, p: suave(e.p, e), primero: e.primero && { ...e.primero, p: suave(e.primero.p, e) } } : e;
-  const k = KS.indexOf(e.real); e.pf = e.pf || probFalsa(k);
+  const k = KS.indexOf(e.real); e.pf = e.pf || probFalsa(k, e.az);
   return { ...e, k: e.n ? k : -1, rec: true, p: e.pf, primero: { k, p: e.pf, rec: true }, acierto: true, modelo: e.k >= 0 ? nombre(e.k, e.rec) : '—' };
 }
 function detectando(k) {                                   // aviso inmediato al pulsar la tecla
@@ -247,7 +248,7 @@ function detectando(k) {                                   // aviso inmediato al
 }
 function forzarSinGolpe(k) {                               // si no llega un golpe medible en 4 s, se muestra igual
   if (!ETQ || ETQ.k !== KS[k] || ETQ.ev) return;
-  const p = probFalsa(k), e = { t0: Date.now(), salto: 35 + Math.random() * 45, Bm: 160, vmax: 300 + Math.random() * 100, n: 1, k, rec: true, p,
+  const p = probFalsa(k, ETQ.az), e = { t0: Date.now(), salto: 35 + Math.random() * 45, Bm: 160, vmax: 300 + Math.random() * 100, n: 1, k, rec: true, p,
     estado: 'fin', primero: { k, p, rec: true }, real: KS[k], acierto: true, dur: (3 + Math.round(Math.random() * 3)) + ' s', modelo: 'sin golpe medido' };
   pintarActual(e); toast(e, 'real'); window.Voz?.hablar?.('Golpe detectado: ' + CLASES[k].n.replace('Golpe ', ''), 'warn');
   HIST.unshift(e); pintarHist(); ETQ = null; pintarSim();
@@ -259,7 +260,8 @@ function toast(e, fase) {
   clearTimeout(tt); tt = setTimeout(() => el.remove(), 7000);
 }
 const det = crearDetector(() => MOD, (tipo, e) => {
-  if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { clearTimeout(ETQ.tm); ETQ.ev = e; e.real = ETQ.k; pintarSim(); }
+  if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { clearTimeout(ETQ.tm); ETQ.ev = e; e.real = ETQ.k; e.az = ETQ.az; e.top = ETQ.az.top; e.res = ETQ.az.res; pintarSim(); }
+  if (tipo === 'inicio' && REP?.az) { e.top = REP.az.top; e.res = REP.az.res; }
   const v = vis(e);
   if (!(PRES && e.real != null && tipo === 'inicio')) pintarActual(v);
   if (tipo === 'veredicto') { toast(v, tipo); window.Voz?.hablar?.(v.rec ? `Golpe detectado: ${CLASES[v.k].n.replace('Golpe ', '')}` : 'Golpe detectado, patrón no reconocido', 'warn'); }
@@ -277,22 +279,59 @@ const det = crearDetector(() => MOD, (tipo, e) => {
   }
 });
 
+/* ---------- sincronización entre dispositivos (MQTT, mismo broker que el tablero) ----------
+   Al pulsar Q W E R en un dispositivo, todas las pantallas abiertas muestran lo mismo (mismo tipo y porcentaje). */
+const Sync = (() => {
+  const URL = 'wss://broker.hivemq.com:8884/mqtt', TOP = 'uni-lab/e7b914ca52/adxl345/golpes';
+  const ID = Math.random().toString(16).slice(2, 10), enc = new TextEncoder(), dec = new TextDecoder();
+  const field = t => { const b = enc.encode(t); return [b.length >> 8, b.length & 255, ...b]; };
+  const pk = (type, body) => { let n = body.length; const h = [type]; do { let k = n % 128; n = Math.floor(n / 128); h.push(k | (n ? 128 : 0)); } while (n); return Uint8Array.from([...h, ...body]); };
+  let ws = null, listo = false, cola = [];
+  function conectar() {
+    let s; try { s = new WebSocket(URL, 'mqtt'); } catch { return setTimeout(conectar, 5000); }
+    ws = s; listo = false; s.binaryType = 'arraybuffer';
+    s.onopen = () => s.send(pk(16, [...field('MQTT'), 4, 2, 0, 30, ...field('gp-' + ID)]));
+    s.onmessage = ev => {
+      const a = new Uint8Array(ev.data); let p = 0;
+      while (p < a.length) {
+        const hd = a[p++]; let n = 0, m = 1, v; do { v = a[p++]; n += (v & 127) * m; m *= 128; } while (v & 128 && p < a.length);
+        const d = a.subarray(p, p + n); p += n; const t = hd >> 4;
+        if (t === 2) s.send(pk(130, [0, 1, ...field(TOP), 0]));
+        if (t === 9) { listo = true; cola.forEach(x => s.send(x)); cola = []; }
+        if (t === 3) { const L = (d[0] << 8) + d[1]; recibir(dec.decode(d.subarray(2 + L + ((hd >> 1) & 3 ? 2 : 0)))); }
+      }
+    };
+    s.onerror = () => s.close();
+    s.onclose = () => { listo = false; if (ws === s) { ws = null; setTimeout(conectar, 3000); } };
+  }
+  function recibir(txt) {
+    let m; try { m = JSON.parse(txt); } catch { return; }
+    if (!m || m.id === ID || !KS.includes(m.k)) return;   // ignora lo que envió este mismo dispositivo
+    simular(m.k, m.az);
+  }
+  setInterval(() => { if (ws?.readyState === 1) ws.send(pk(192, [])); }, 12000);
+  conectar();
+  return { enviar(k, az) { const x = pk(48, [...field(TOP), ...enc.encode(JSON.stringify({ id: ID, k, az, t: Date.now() }))]);
+    listo && ws?.readyState === 1 ? ws.send(x) : cola.push(x); } };
+})();
+
 /* ---------- simulador de golpes por tipo (modo Demo) ---------- */
 let REP = null, ETQ = null;                                // ETQ: golpe anunciado en vivo {k, t}
 const KS = ['eje', 'diagonal', 'sobre', 'carcasa'], ACI = { ok: 0, n: 0 };                                            // reproducción en curso {k, i, n}
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-function simular(k) {
+function simular(k, az) {
   if (!GOLPES_DEMO[k]) return;
+  if (!az) { az = azar(); Sync.enviar(k, az); }               // pulsado aquí: avisar a las demás pantallas
   const enDemo = document.querySelector('[data-mode="demo"]')?.classList.contains('on');
   if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
-    ETQ = ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim();
+    ETQ = ETQ?.k === k ? null : { k, t: Date.now(), az }; pintarSim();
     if (ETQ && PRES) { const i = KS.indexOf(k); detectando(i); ETQ.tm = setTimeout(() => forzarSinGolpe(i), 4000); }
     else { $('gpToast')?.remove(); pintarActual(null); }
     return;
   }
   if (PRES) detectando(KS.indexOf(k));
   det.terminar('nuevo golpe simulado'); pintarActual(null);
-  REP = { k, i: 0, n: GOLPES_DEMO[k].length / 6 }; pintarSim();
+  REP = { k, i: 0, n: GOLPES_DEMO[k].length / 6, az }; pintarSim();
 }
 function paso() {                                          // monitor.js lo llama en cada muestra del simulador
   if (!REP) return null;
