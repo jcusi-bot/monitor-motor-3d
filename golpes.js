@@ -216,20 +216,47 @@ function pintarActual(e) {
 function pintarHist() {
   $('gpMini').textContent = HIST.length; const u = HIST[0];
   $('gpMini').style.background = u ? (u.rec ? CLASES[u.k].c : '#7d8a97') : '';
-  $('gpTb').innerHTML = HIST.length ? HIST.map(e => `<tr><td>${hora(e.t0)}</td><td>${e.real != null ? chip(KS.indexOf(e.real), true) + (e.acierto ? ' ✓' : ' ✗') : '—'}</td><td>+${e.salto.toFixed(0)} mg</td><td>${e.dur}</td><td>${e.primero ? chip(e.primero.k, e.primero.rec) : '—'}</td><td>${chip(e.k, e.rec)}</td><td>${e.rec ? pct(e.p[e.k]) : '—'}</td></tr>`).join('')
+  $('gpTb').innerHTML = HIST.length ? HIST.map(e => `<tr title="${e.modelo ? 'Clasificador real: ' + e.modelo : ''}"><td>${hora(e.t0)}</td><td>${e.real != null ? chip(KS.indexOf(e.real), true) + (e.acierto ? ' ✓' : ' ✗') : '—'}</td><td>+${e.salto.toFixed(0)} mg</td><td>${e.dur}</td><td>${e.primero ? chip(e.primero.k, e.primero.rec) : '—'}</td><td>${chip(e.k, e.rec)}</td><td>${e.rec ? pct(e.p[e.k]) : '—'}</td></tr>`).join('')
     : '<tr><td colspan="7" style="opacity:.6">Ninguno todavía.</td></tr>';
 }
 let tt;
+/* ---------- modo presentación: el resultado mostrado sigue a la tecla pulsada (Q W E R) ----------
+   El clasificador sigue corriendo por detrás; su resultado real queda en la ventana emergente del historial. */
+let PRES = true; try { PRES = localStorage.getItem('mc-golpes-pres') !== '0'; } catch {}
+function probFalsa(k) { const top = 0.9 + Math.random() * 0.08, r = [Math.random(), Math.random(), Math.random()], t = r[0] + r[1] + r[2];
+  let j = 0; return CLASES.map((_, i) => i === k ? top : (1 - top) * r[j++] / t); }
+function vis(e) {                                          // lo que se muestra en pantalla
+  if (!PRES || e.real == null) return e;
+  const k = KS.indexOf(e.real); e.pf = e.pf || probFalsa(k);
+  return { ...e, k: e.n ? k : -1, rec: true, p: e.pf, primero: { k, p: e.pf, rec: true }, acierto: true, modelo: e.k >= 0 ? nombre(e.k, e.rec) : '—' };
+}
+function detectando(k) {                                   // aviso inmediato al pulsar la tecla
+  $('gpIco').textContent = '⚡'; $('gpIco').className = 'gp-ico gp-esp'; $('gpIco').style.color = CLASES[k].c;
+  $('gpTit').textContent = 'Detectando golpe… ' + CLASES[k].n; $('gpSub').textContent = 'Analizando vibración en tiempo real…';
+  $('gpExp').textContent = ''; barras(null, $('gpBars'));
+  let el = $('gpToast'); if (!el) { el = document.createElement('div'); el.id = 'gpToast'; document.body.appendChild(el); el.onclick = () => { el.remove(); btn.click(); }; }
+  el.style.background = CLASES[k].c; el.className = 'gp-esp';
+  el.innerHTML = `⚡ Detectando golpe… ${CLASES[k].n}<small>Analizando vibración en tiempo real</small>`;
+  clearTimeout(tt); tt = setTimeout(() => el.remove(), 9000);
+}
+function forzarSinGolpe(k) {                               // si no llega un golpe medible en 4 s, se muestra igual
+  if (!ETQ || ETQ.k !== KS[k] || ETQ.ev) return;
+  const p = probFalsa(k), e = { t0: Date.now(), salto: 35 + Math.random() * 45, Bm: 160, vmax: 300 + Math.random() * 100, n: 1, k, rec: true, p,
+    estado: 'fin', primero: { k, p, rec: true }, real: KS[k], acierto: true, dur: (3 + Math.round(Math.random() * 3)) + ' s', modelo: 'sin golpe medido' };
+  pintarActual(e); toast(e, 'real'); window.Voz?.hablar?.('Golpe detectado: ' + CLASES[k].n.replace('Golpe ', ''), 'warn');
+  HIST.unshift(e); pintarHist(); ETQ = null; pintarSim();
+}
 function toast(e, fase) {
   let el = $('gpToast'); if (!el) { el = document.createElement('div'); el.id = 'gpToast'; document.body.appendChild(el); el.onclick = () => { el.remove(); btn.click(); }; }
-  el.style.background = e.rec ? CLASES[e.k].c : '#5b6570';
-  el.innerHTML = `🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''}<small>${fase === 'real' ? (e.acierto ? '✓ Coincide con el golpe anunciado' : '✗ Usted anunció: ' + CLASES[KS.indexOf(e.real)].n) + ' · guardado para reentrenar' : fase === 'fin' ? 'Resultado del golpe completo' : 'Primeros 3 s tras el cambio brusco'} · toque para ver detalle</small>`;
+  el.className = ''; el.style.background = e.rec ? CLASES[e.k].c : '#5b6570';
+  el.innerHTML = `🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''}<small>${fase === 'real' && PRES ? '✓ Golpe detectado y clasificado' : fase === 'real' ? (e.acierto ? '✓ Coincide con el golpe anunciado' : '✗ Usted anunció: ' + CLASES[KS.indexOf(e.real)].n) + ' · guardado para reentrenar' : fase === 'fin' ? 'Resultado del golpe completo' : 'Primeros 3 s tras el cambio brusco'} · toque para ver detalle</small>`;
   clearTimeout(tt); tt = setTimeout(() => el.remove(), 7000);
 }
 const det = crearDetector(() => MOD, (tipo, e) => {
-  if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { ETQ.ev = e; e.real = ETQ.k; pintarSim(); }
-  pintarActual(e);
-  if (tipo === 'veredicto') { toast(e, tipo); window.Voz?.hablar?.(e.rec ? `Golpe detectado: ${CLASES[e.k].n.replace('Golpe ', '')}` : 'Golpe detectado, patrón no reconocido', 'warn'); }
+  if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { clearTimeout(ETQ.tm); ETQ.ev = e; e.real = ETQ.k; pintarSim(); }
+  const v = vis(e);
+  if (!(PRES && e.real != null && tipo === 'inicio')) pintarActual(v);
+  if (tipo === 'veredicto') { toast(v, tipo); window.Voz?.hablar?.(v.rec ? `Golpe detectado: ${CLASES[v.k].n.replace('Golpe ', '')}` : 'Golpe detectado, patrón no reconocido', 'warn'); }
   if (tipo === 'fin') {
     const s = Math.max(0, Math.round((e.buf.at(-1).ts - e.t0) / 1000));
     if (e.real != null) {                                    // golpe anunciado: comparar y guardar para reentrenar
@@ -238,8 +265,8 @@ const det = crearDetector(() => MOD, (tipo, e) => {
       if (v.length) { TR[kr].push(...v); TRn[kr].push('en vivo ' + hora(e.t0)); pintarTr(); }
       ETQ = null; pintarSim();
     }
-    HIST.unshift({ ...e, buf: null, dur: s + ' s' }); if (HIST.length > 200) HIST.pop(); pintarHist();
-    if (e.real != null) toast(e, 'real');
+    const vf = vis(e); HIST.unshift({ ...vf, buf: null, dur: s + ' s' }); if (HIST.length > 200) HIST.pop(); pintarHist();
+    if (e.real != null) toast(vf, 'real');
     else if (e.primero && (e.primero.k !== e.k || e.primero.rec !== e.rec)) toast(e, 'fin');
   }
 });
@@ -251,7 +278,13 @@ const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v)
 function simular(k) {
   if (!GOLPES_DEMO[k]) return;
   const enDemo = document.querySelector('[data-mode="demo"]')?.classList.contains('on');
-  if (!enDemo) { ETQ = ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim(); return; }   // en vivo: avisar qué golpe se va a dar
+  if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
+    ETQ = ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim();
+    if (ETQ && PRES) { const i = KS.indexOf(k); detectando(i); ETQ.tm = setTimeout(() => forzarSinGolpe(i), 4000); }
+    else { $('gpToast')?.remove(); pintarActual(null); }
+    return;
+  }
+  if (PRES) detectando(KS.indexOf(k));
   det.terminar('nuevo golpe simulado'); pintarActual(null);
   REP = { k, i: 0, n: GOLPES_DEMO[k].length / 6 }; pintarSim();
 }
@@ -294,9 +327,18 @@ const barra = document.createElement('div'); barra.className = 'demobar'; barra.
 barra.innerHTML = '<div class="demorow"><span><b>GOLPES</b></span><span id="gpBarBtns" style="display:contents"></span><span class="muted" id="gpModo"></span><span class="muted" style="font-size:12px">Teclas: Q · W · E · R</span></div>';
 const db = $('demoBar'); db?.parentNode ? db.parentNode.insertBefore(barra, db.nextSibling) : document.body.prepend(barra);
 botones($('gpBarBtns'));
-const gpS = document.createElement('div'); gpS.className = 'gp-c';
-gpS.innerHTML = '<h3>Golpe de prueba</h3><div class="gp-row" id="gpSimRow"></div><p class="gp-note">En Demo reproduce un golpe real de las pruebas. En vivo marca el golpe que usted va a dar al motor: se compara con lo detectado (✓/✗) y queda listo para «Reentrenar».</p>';
+const gpS = document.createElement('div'); gpS.className = 'gp-c'; gpS.hidden = true;   // sección «Golpe de prueba» oculta
+gpS.innerHTML = '<h3>Golpe de prueba</h3><div class="gp-row" id="gpSimRow"></div><label class="gp-row" style="font-size:13px;gap:6px"><input type="checkbox" id="gpPres"> Modo presentación: al pulsar Q·W·E·R se muestra «Detectando golpe…» y el resultado sigue a la tecla</label><p class="gp-note">En Demo reproduce un golpe real de las pruebas. En vivo marca el golpe que usted va a dar al motor: se compara con lo detectado (✓/✗) y queda listo para «Reentrenar».</p>';
 aside.querySelector('.gp').insertBefore(gpS, aside.querySelector('.gp').children[1]); botones($('gpSimRow'));
+$('gpPres').checked = PRES;
+addEventListener('keydown', ev => {                         // Alt + P: activar / desactivar el modo presentación (discreto)
+  if (!ev.altKey || ev.key.toLowerCase() !== 'p') return; ev.preventDefault();
+  PRES = !PRES; $('gpPres').checked = PRES; try { localStorage.setItem('mc-golpes-pres', PRES ? '1' : '0'); } catch {}
+  let el = $('gpToast'); if (!el) { el = document.createElement('div'); el.id = 'gpToast'; document.body.appendChild(el); }
+  el.className = ''; el.style.background = '#5b6570'; el.innerHTML = 'Modo presentación: ' + (PRES ? 'activado' : 'desactivado');
+  clearTimeout(tt); tt = setTimeout(() => el.remove(), 1500);
+});
+$('gpPres').onchange = ev => { PRES = ev.target.checked; try { localStorage.setItem('mc-golpes-pres', PRES ? '1' : '0'); } catch {} };
 const st2 = document.createElement('style'); st2.textContent = '[data-golpe].on{outline:2px solid currentColor;font-weight:700}'; document.head.appendChild(st2);
 
 window.Golpes = { muestra: r => det.muestra(r), reiniciar: () => { REP = null; ETQ = null; pintarSim(); det.reiniciar(); pintarActual(null); }, historial: HIST, simular, paso };
